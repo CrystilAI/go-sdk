@@ -92,7 +92,7 @@ go -C integration test -tags integration -v -count=1 -run TestGemini ./... # one
 
 `-count=1` stops Go from reusing a cached result instead of calling the providers. With `CRYSTIL_DUMP_RESPONSES=1`, each payload is also written to `integration/output/`, with the Crystil API key masked.
 
-To run them against staging on GitHub, start the **Run Integration Tests** workflow from the repo's Actions tab. It reads the `STAGING_*` secrets named in `.github/workflows/run-integration-tests.yaml`.
+To run them against staging on GitHub, start the **Run Integration Tests** workflow from the repo's Actions tab. It reads its keys from `/tests/*` in AWS Secrets Manager when it runs, so there are no GitHub secrets to set.
 
 ### CI
 
