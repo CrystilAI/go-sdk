@@ -12,7 +12,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# id-token: the AWS OIDC exchange that reads the test keys below. No AWS key is
+# stored in GitHub.
 permissions:
+  id-token: write
   contents: read
 
 jobs:
@@ -22,14 +25,8 @@ jobs:
 
     env:
       # --- Crystil (point the SDK at staging) ---
-      CRYSTIL_API_KEY: ${{ secrets.STAGING_CRYSTIL_API_KEY }}
       CRYSTIL_API_URL_BASE: https://staging-api.crystil.com
       CRYSTIL_COLLECTOR_URL_BASE: https://staging-collector.crystil.com
-
-      # --- LLM provider keys; a test whose key is unset is skipped ---
-      OPENAI_API_KEY: ${{ secrets.STAGING_OPENAI_API_KEY }}
-      ANTHROPIC_API_KEY: ${{ secrets.STAGING_ANTHROPIC_API_KEY }}
-      GOOGLE_API_KEY: ${{ secrets.STAGING_GOOGLE_API_KEY }}
 
     steps:
       - name: Checkout
@@ -41,16 +38,29 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
 
-      # TestVertex skips unless GOOGLE_APPLICATION_CREDENTIALS is set; its project
-      # comes from this service-account file.
-      - name: Write Google service-account credentials to disk
-        env:
-          CREDENTIALS_BASE64: ${{ secrets.STAGING_GOOGLE_APPLICATION_CREDENTIALS_FILE_CONTENTS_BASE64_ENCODED }}
+      # The role and region are written out rather than read from the org's
+      # AWS_ROLE_ARN and AWS_REGION variables, which only private repos can see.
+      # The role can read /tests/* in Secrets Manager and nothing else.
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::043809027115:role/GitHubActions-CrystilAI-All
+          aws-region: us-east-1
+
+      # The keys are read when the run starts, so rotating one in Secrets Manager
+      # needs no change here. A test whose key is unset is skipped. TestVertex
+      # takes its project from the service-account file.
+      - name: Load test credentials from AWS Secrets Manager
         run: |
-          if [ -n "$CREDENTIALS_BASE64" ]; then
-            echo "$CREDENTIALS_BASE64" | base64 -d > "$RUNNER_TEMP/google-credentials.json"
-            echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/google-credentials.json" >> "$GITHUB_ENV"
-          fi
+          for VAR in CRYSTIL_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY; do
+            VALUE=$(aws secretsmanager get-secret-value --secret-id "/tests/$VAR" \
+              --query SecretString --output text)
+            echo "::add-mask::$VALUE"
+            echo "$VAR=$VALUE" >> "$GITHUB_ENV"
+          done
+          aws secretsmanager get-secret-value --secret-id /tests/GOOGLE_APPLICATION_CREDENTIALS_JSON \
+            --query SecretString --output text > "$RUNNER_TEMP/google-credentials.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/google-credentials.json" >> "$GITHUB_ENV"
 
       # -v names each skipped test and the variable it is missing.
       - name: Run integration tests
